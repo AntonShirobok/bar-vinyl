@@ -120,6 +120,48 @@ function rebuildColorShelves() {
   Logger.log('Готово: ' + summary.map(function (s) { return s[0] + ' — ' + s[1]; }).join('; '));
 }
 
+/**
+ * Возвращает пластинки, которые есть в копии «Полная коллекция (жанры, копия)», но пропали из основного листа.
+ * Каждую ставит на её цветную полку и пересобирает лист. В журнале пишет, кого вернул.
+ */
+function restoreFromBackup() {
+  var ss = SpreadsheetApp.getActive();
+  var sh = ss.getSheetByName(CATALOG_SHEET) || ss.getSheets()[0];
+  var backup = ss.getSheetByName(CATALOG_SHEET + ' (жанры, копия)');
+  if (!backup) throw new Error('Нет листа-копии «' + CATALOG_SHEET + ' (жанры, копия)»');
+
+  var have = {};
+  rowsOf_(sh.getDataRange().getDisplayValues()).forEach(function (x) { have[x.key] = (have[x.key] || 0) + 1; });
+  var missing = [];
+  rowsOf_(backup.getDataRange().getDisplayValues()).forEach(function (x) {
+    if (have[x.key]) { have[x.key]--; return; }
+    missing.push(x);
+  });
+  if (!missing.length) { Logger.log('Ничего не пропало: все пластинки из копии на месте'); return; }
+
+  var add = missing.map(function (x) {
+    var color = colorFor_(x.v[1], x.v[2], x.v[4]);
+    var shelf = COLOR_SHELVES.filter(function (s) { return s.id === color; })[0];
+    return ['', x.v[1], x.v[2], x.v[3], x.v[4], x.v[5], shelf.name, x.header || x.v[6]];
+  });
+  sh.getRange(sh.getLastRow() + 1, 1, add.length, 8).setNumberFormat('@').setValues(add);
+  rebuildColorShelves();
+  Logger.log('Вернул ' + add.length + ': ' + add.map(function (a) { return a[1] + ' — ' + a[2] + ' → ' + a[6]; }).join('; '));
+}
+
+/** Строки-пластинки листа с ключом «Исполнитель|Альбом» и названием полки-заголовка над ними. */
+function rowsOf_(values) {
+  var out = [], started = false, header = '';
+  values.forEach(function (v) {
+    if (!started) { started = String(v[1]).trim() === 'Исполнитель'; return; }
+    var num = String(v[0]).trim(), artist = String(v[1]).trim(), album = String(v[2]).trim();
+    if (/^\d+\.\s/.test(num) && !artist) { header = num.replace(/^\d+\.\s*/, ''); return; }
+    if (!artist && !album) return;
+    out.push({ key: artist + '|' + album, v: v, header: header });
+  });
+  return out;
+}
+
 function padRow_(row, n) {
   var r = row.slice(0, n);
   while (r.length < n) r.push('');
