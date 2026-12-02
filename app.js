@@ -11,7 +11,12 @@
     mood: null, current: null, view: 'catalog', isStaff: false,
     favs: [], // короткие хеши пластинок, новые в начале
   };
-  const col = (no) => (no > 0 ? SHELF_COLORS[(no - 1) % SHELF_COLORS.length] : '#6b5f55');
+  // Цветные полки: цвет берём из названия («Красная — Рок»), иначе по номеру полки.
+  const NAMED_COLORS = [[/красн/i, '#e0574a'], [/оранж/i, '#ee8a3c'], [/ж[её]лт/i, '#e3c043'], [/зел[её]н/i, '#62b86a'], [/син|голуб/i, '#5b8de0']];
+  const shelfColors = {};
+  const shelfShort = {};
+  const col = (no) => shelfColors[no] || (no > 0 ? SHELF_COLORS[(no - 1) % SHELF_COLORS.length] : '#6b5f55');
+  const shortShelf = (r) => shelfShort[r.shelfNo] || `Полка ${r.shelfNo}`;
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const keyOf = (r) => `${r.artist}|${r.album}`;
@@ -37,9 +42,16 @@
     return one ? [Number(one[0]), Number(one[0])] : null;
   }
   function prep(list) {
+    const names = {};
+    list.forEach((r) => { if (r.shelf && !names[r.shelfNo]) names[r.shelfNo] = r.shelf; });
+    Object.keys(shelfColors).forEach((k) => { delete shelfColors[k]; delete shelfShort[k]; });
+    Object.entries(names).forEach(([no, name]) => {
+      const hit = NAMED_COLORS.find(([rx]) => rx.test(name));
+      if (hit) { shelfColors[no] = hit[1]; shelfShort[no] = name.split(/\s+[—-]\s+/)[0]; }
+    });
     return list.filter((r) => r.artist || r.album).map((r, i) => {
       const bpm = parseBpm(r.bpm);
-      const shelfName = r.shelf || 'Без полки';
+      const shelfName = r.shelf || names[r.shelfNo] || 'Без полки';
       return {
         ...r, id: i, shelf: shelfName,
         bpmMin: bpm && bpm[0], bpmMax: bpm && bpm[1],
@@ -253,7 +265,7 @@
     $('#d-album').textContent = r.album;
     $('#d-artist').textContent = r.artist;
     $('#d-meta').innerHTML = [
-      ['Год', r.year || '—'], ['BPM', r.bpm || '—'], ['Полка', r.shelfNo || '—'],
+      ['Год', r.year || '—'], ['BPM', r.bpm || '—'], ['Полка', r.shelfNo ? shortShelf(r) : '—'],
     ].map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('');
     $('#d-tags').innerHTML = `<span class="tag" style="border-color:${col(r.shelfNo)}">📦 ${esc(r.shelf)}</span>` +
       r.tags.map((t) => `<button class="tag" data-tag="${esc(t)}">${esc(t)}</button>`).join('');
@@ -501,7 +513,7 @@
           <span class="bar-txt"><b>${esc(r.album)}</b><span>${esc(r.artist)}</span></span>
         </button>
         <div class="bar-meta">
-          <span class="bar-shelf" style="--c:${col(r.shelfNo)}">Полка ${r.shelfNo}</span>
+          <span class="bar-shelf" style="--c:${col(r.shelfNo)}">${esc(shortShelf(r))}</span>
           <span class="bar-bpm">${esc(r.bpm || '—')}</span>
           <button class="bar-play" data-play="${esc(keyOf(r))}" aria-label="Отметить: ставлю">▶</button>
         </div>
