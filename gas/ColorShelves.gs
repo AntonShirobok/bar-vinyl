@@ -101,7 +101,9 @@ function rebuildColorShelves() {
     summary.push([(si + 1) + '. ' + s.name, list.length]);
   });
 
-  // 4. Записываем
+  // 4. Записываем. Сначала разъединяем объединённые ячейки: в старой таблице строки-заголовки полок
+  //    были объединены A:G, и пластинка, попавшая на такую строку, теряла всё кроме номера.
+  sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart();
   sh.clearContents();
   sh.getRange(1, 1, sh.getMaxRows(), Math.max(sh.getMaxColumns(), 8)).setBackground(null).setFontWeight('normal');
   sh.getRange(1, 1, out.length, 8).setNumberFormat('@').setValues(out);
@@ -129,6 +131,7 @@ function restoreFromBackup() {
   var sh = ss.getSheetByName(CATALOG_SHEET) || ss.getSheets()[0];
   var backup = ss.getSheetByName(CATALOG_SHEET + ' (жанры, копия)');
   if (!backup) throw new Error('Нет листа-копии «' + CATALOG_SHEET + ' (жанры, копия)»');
+  sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart();
 
   var have = {};
   rowsOf_(sh.getDataRange().getDisplayValues()).forEach(function (x) { have[x.key] = (have[x.key] || 0) + 1; });
