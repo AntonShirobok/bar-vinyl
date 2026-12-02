@@ -8,11 +8,12 @@
   const state = {
     records: [], covers: {}, shelves: [],
     shelf: 0, q: '', decade: '', tempo: '', sort: 'shelf',
-    mood: null, current: null, view: 'catalog', isStaff: false,
+    mood: null, current: null, view: 'catalog', isStaff: false, isAdmin: false,
+    publicRaw: [], hidden: [], // hidden: фиолетовая полка, приходит только админам и не сохраняется на устройстве
     favs: [], // короткие хеши пластинок, новые в начале
   };
   // Цветные полки: цвет берём из названия («Красная — Рок»), иначе по номеру полки.
-  const NAMED_COLORS = [[/красн/i, '#e0574a'], [/оранж/i, '#ee8a3c'], [/ж[её]лт/i, '#e3c043'], [/зел[её]н/i, '#62b86a'], [/син|голуб/i, '#5b8de0']];
+  const NAMED_COLORS = [[/красн/i, '#e0574a'], [/оранж/i, '#ee8a3c'], [/ж[её]лт/i, '#e3c043'], [/зел[её]н/i, '#62b86a'], [/син|голуб/i, '#5b8de0'], [/фиолет/i, '#a070dc']];
   const shelfColors = {};
   const shelfShort = {};
   const col = (no) => shelfColors[no] || (no > 0 ? SHELF_COLORS[(no - 1) % SHELF_COLORS.length] : '#6b5f55');
@@ -58,6 +59,7 @@
         tags: String(r.genre || '').split('/').map((t) => t.trim()).filter(Boolean),
         hay: `${r.artist} ${r.album} ${r.genre} ${r.year || ''} ${shelfName}`.toLowerCase(),
         unsure: /уточнить|\?/.test(`${r.artist}${r.album}`),
+        hidden: !!r.hidden,
       };
     });
   }
@@ -345,7 +347,7 @@
   function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
   function pickFor(moodId) {
     const m = MOODS.find((x) => x.id === moodId);
-    const pool = shuffle(state.records.filter((r) => !r.unsure && m.test(r)));
+    const pool = shuffle(state.records.filter((r) => !r.unsure && !r.hidden && m.test(r)));
     const out = [], artists = new Set();
     for (const r of pool) {
       if (artists.has(r.artist)) continue;
@@ -472,7 +474,7 @@
     const played = playedMap();
     const hourSeed = `${new Date().toDateString()}|${new Date().getHours()}|${slot.id}|${bar.crowd}`;
     const scored = state.records
-      .filter((r) => !r.unsure)
+      .filter((r) => !r.unsure && !r.hidden)
       .map((r) => ({ r, s: scoreFor(r, slot, lo, hi) + seeded(hourSeed + keyOf(r)) * 1.5, played: !!played[keyOf(r)] }))
       .filter((x) => x.s > 2);
     scored.sort((a, b) => b.s - a.s);
@@ -534,16 +536,27 @@
   }
 
   async function checkStaff() {
+    if (location.hostname === 'localhost' && new URLSearchParams(location.search).has('admin')) { // только для проверки на компьютере
+      showHidden([{ shelfNo: 6, n: '1', artist: 'Кино', album: 'Звезда по имени Солнце', year: 1989, genre: 'Пост-панк, рок', bpm: '125', shelf: 'Фиолетовая — Скрытая' }]);
+      return true;
+    }
     if (location.hostname === 'localhost' && new URLSearchParams(location.search).has('staff')) return true; // только для проверки на компьютере
     const initData = (tg && tg.initData) || '';
     if (!API || !initData) return false;
     try {
       const res = await fetch(API, { method: 'POST', body: JSON.stringify({ action: 'me', initData }) });
       const d = await res.json();
+      if (d.ok && d.isAdmin && Array.isArray(d.hidden)) showHidden(d.hidden);
       return !!(d.ok && d.isStaff);
     } catch (e) {
       return store.get('isStaff', false); // нет сети: помним прошлую проверку
     }
+  }
+  // Скрытая полка админа: держим только в памяти, в кеш устройства не пишем.
+  function showHidden(list) {
+    state.isAdmin = true;
+    state.hidden = list.map((r) => ({ ...r, hidden: true }));
+    if (state.hidden.length) applyRecords(state.publicRaw);
   }
   function enableStaff(on) {
     state.isStaff = on;
@@ -622,26 +635,32 @@
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
   }
 
+  function applyRecords(list) {
+    state.publicRaw = list;
+    state.records = prep(list.concat(state.hidden));
+    const shelf = state.shelf;
+    buildShelves();
+    state.shelf = shelf;
+    document.querySelectorAll('.chip').forEach((x) => x.setAttribute('aria-selected', String(Number(x.dataset.shelf) === shelf)));
+    renderGrid();
+    if (state.view === 'favs') renderFavs();
+    if (state.view === 'pick') renderPick();
+  }
+
   async function init() {
     wire();
     renderMoods();
     const fresh = loadFreshCatalog();
     const [raw, covers] = await Promise.all([loadLocalCatalog(), loadCovers(), loadFavs()]);
     state.covers = covers || {};
+    state.publicRaw = raw;
     state.records = prep(raw);
     buildShelves();
     renderGrid();
     updateFavUI();
     fresh.then((list) => {
-      if (!list || JSON.stringify(list) === JSON.stringify(raw)) return;
-      state.records = prep(list);
-      const shelf = state.shelf;
-      buildShelves();
-      state.shelf = shelf;
-      document.querySelectorAll('.chip').forEach((x) => x.setAttribute('aria-selected', String(Number(x.dataset.shelf) === shelf)));
-      renderGrid();
-      if (state.view === 'favs') renderFavs();
-      if (state.view === 'pick') renderPick();
+      if (!list || JSON.stringify(list) === JSON.stringify(state.publicRaw)) return;
+      applyRecords(list);
     });
     if (store.get('isStaff', false)) enableStaff(true); // показать сразу, потом перепроверить
     checkStaff().then(enableStaff);

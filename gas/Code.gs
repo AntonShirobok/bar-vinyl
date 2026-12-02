@@ -13,6 +13,10 @@ var BOT_TOKEN = 'ВСТАВЬ_ТОКЕН_БОТА';
 var CATALOG_SHEET = 'Полная коллекция';
 // Лист со списком сотрудников (создаётся сам при запуске checkSetup)
 var STAFF_SHEET = 'Сотрудники';
+// Лист со списком админов (создаётся сам при запуске checkSetup). Админы видят скрытую полку и раздел «Бар».
+var ADMIN_SHEET = 'Админы';
+// Скрытая полка: её пластинки не уходят гостям, только админам
+var HIDDEN_SHELF = /фиолет/i;
 // =====================================================
 
 function doPost(e) {
@@ -20,7 +24,12 @@ function doPost(e) {
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     var user = verifyInitData_(body.initData);
     if (!user) return json_({ ok: false, error: 'not telegram' });
-    if (body.action === 'me') return json_({ ok: true, isStaff: isStaff_(user) });
+    if (body.action === 'me') {
+      var admin = isAdmin_(user);
+      var res = { ok: true, isStaff: admin || isStaff_(user), isAdmin: admin };
+      if (admin) res.hidden = getCatalog_(false).filter(isHidden_);
+      return json_(res);
+    }
     return json_({ ok: false, error: 'unknown action' });
   } catch (err) {
     return json_({ ok: false, error: String(err) });
@@ -30,7 +39,8 @@ function doPost(e) {
 function doGet(e) {
   try {
     var fresh = e && e.parameter && e.parameter.fresh === '1';
-    return json_({ ok: true, records: getCatalog_(fresh) });
+    var all = getCatalog_(fresh);
+    return json_({ ok: true, records: all.filter(function (r) { return !isHidden_(r); }) });
   } catch (err) {
     return json_({ ok: false, error: String(err) });
   }
@@ -63,13 +73,17 @@ function getCatalog_(fresh) {
   return out;
 }
 
-// ---------- Сотрудники ----------
+function isHidden_(r) { return HIDDEN_SHELF.test(r.shelf); }
 
-function staffSheet_() {
+// ---------- Сотрудники и админы ----------
+
+function staffSheet_() { return peopleSheet_(STAFF_SHEET); }
+
+function peopleSheet_(name) {
   var ss = SpreadsheetApp.getActive();
-  var sh = ss.getSheetByName(STAFF_SHEET);
+  var sh = ss.getSheetByName(name);
   if (!sh) {
-    sh = ss.insertSheet(STAFF_SHEET);
+    sh = ss.insertSheet(name);
     sh.getRange(1, 1, 1, 3).setValues([['Имя', 'Telegram (@username или ID)', 'Заметка']]).setFontWeight('bold');
     sh.setFrozenRows(1);
     sh.setColumnWidths(1, 3, 220);
@@ -78,21 +92,25 @@ function staffSheet_() {
 }
 
 /** Список сотрудников: @username (без регистра) и числовые ID. Кешируется на минуту. */
-function staffList_() {
+function staffList_() { return peopleList_(STAFF_SHEET, 'staff'); }
+
+function peopleList_(name, cacheKey) {
   var cache = CacheService.getScriptCache();
-  var hit = cache.get('staff');
+  var hit = cache.get(cacheKey);
   if (hit) return JSON.parse(hit);
-  var sh = staffSheet_();
+  var sh = peopleSheet_(name);
   var last = sh.getLastRow();
   var list = last < 2 ? [] : sh.getRange(2, 2, last - 1, 1).getDisplayValues()
     .map(function (r) { return String(r[0]).trim().replace(/^@/, '').replace(/^https?:\/\/t\.me\//, '').toLowerCase(); })
     .filter(Boolean);
-  cache.put('staff', JSON.stringify(list), 60);
+  cache.put(cacheKey, JSON.stringify(list), 60);
   return list;
 }
 
-function isStaff_(user) {
-  var list = staffList_();
+function isStaff_(user) { return inList_(staffList_(), user); }
+function isAdmin_(user) { return inList_(peopleList_(ADMIN_SHEET, 'admins'), user); }
+
+function inList_(list, user) {
   return list.indexOf(String(user.id)) !== -1 ||
     (user.username ? list.indexOf(String(user.username).toLowerCase()) !== -1 : false);
 }
@@ -127,8 +145,10 @@ function checkSetup() {
   Logger.log('Пластинок в каталоге: ' + list.length);
   if (list.length) Logger.log('Первая: ' + list[0].artist + ' — ' + list[0].album + ' (' + list[0].shelf + ')');
   staffSheet_();
-  CacheService.getScriptCache().remove('staff');
+  CacheService.getScriptCache().removeAll(['staff', 'admins']);
   Logger.log('Сотрудников в листе «' + STAFF_SHEET + '»: ' + staffList_().length);
+  Logger.log('Админов в листе «' + ADMIN_SHEET + '»: ' + peopleList_(ADMIN_SHEET, 'admins').length);
+  Logger.log('Пластинок на скрытой полке: ' + list.filter(isHidden_).length);
   if (BOT_TOKEN.indexOf('ВСТАВЬ') === 0) {
     Logger.log('⚠️ Не вписан BOT_TOKEN — раздел для барменов не откроется');
   } else {
