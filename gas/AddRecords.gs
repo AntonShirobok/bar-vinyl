@@ -50,6 +50,22 @@ var HIDDEN_RECORDS = [
   ['Various Artists', "Ozzfest '98 Live", '1998', 'Metal', '120'],
   ['Impish', 'Muted (уточнить)', '', '', ''],
   ['illo.trio', 'Wandering', '2025', 'Jazz', '95'],
+  // Список от Антона, 03.12.2026
+  ['Скальпель', 'Вовремя', '', '', ''],
+];
+
+// Пластинки, которые уже есть на других полках и переезжают на скрытую. Ключ: «Исполнитель|Альбом».
+var MOVE_TO_HIDDEN = [
+  'Nirvana|MTV Unplugged in New York',
+  "Low Island|Don't Let the Light In (Villalobos Remix)",
+  'Midori Takada|Through the Looking Glass',
+  'Timeisnow|TIN053 (12")',
+  'Osipenko|Bus Stop (EP)',
+  'Various Artists|Music for Dance & Theatre Vol. 1',
+  'АукцЫон|Юла',
+  'АукцЫон|Птица',
+  "?|Cosmic Surfin' (уточнить)",
+  'DJ Smash|Smashworld',
 ];
 
 // Ручные решения для новых пластинок, если жанр ведёт не на ту полку.
@@ -82,10 +98,26 @@ function addNewRecords() {
     add.push(['', r[0], r[1], r[2], r[3], r[4], shelf.name, '']);
   });
 
-  if (add.length) {
-    sh.getRange(sh.getLastRow() + 1, 1, add.length, 8).setNumberFormat('@').setValues(add);
-    rebuildColorShelves();
+  if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, 8).setNumberFormat('@').setValues(add);
+
+  // Переезд на скрытую полку: меняем колонку «Полка», пересборка поставит их под фиолетовый заголовок.
+  var purple = COLOR_SHELVES.filter(function (s) { return s.id === 'purple'; })[0].name;
+  var move = {};
+  MOVE_TO_HIDDEN.forEach(function (k) { move[k.toLowerCase()] = true; });
+  var values = sh.getDataRange().getDisplayValues(), moved = [];
+  for (var i = 0; i < values.length; i++) {
+    var key = (String(values[i][1]).trim() + '|' + String(values[i][2]).trim()).toLowerCase();
+    if (move[key] && String(values[i][6]).trim() !== purple) {
+      sh.getRange(i + 1, 7).setValue(purple);
+      moved.push(values[i][1] + ' — ' + values[i][2]);
+      delete move[key];
+    }
   }
+
+  if (add.length || moved.length) rebuildColorShelves();
+  if (moved.length) Logger.log('Перенёс на скрытую полку ' + moved.length + ': ' + moved.join('; '));
+  var notFound = Object.keys(move);
+  if (notFound.length) Logger.log('Не нашёл для переноса (или уже на скрытой полке): ' + notFound.join('; '));
   Logger.log('Добавил ' + add.length + ': ' + add.map(function (a) { return a[1] + ' — ' + a[2] + ' → ' + a[6]; }).join('; '));
   if (skipped.length) Logger.log('Уже были, пропустил ' + skipped.length + ': ' + skipped.join('; '));
 }
